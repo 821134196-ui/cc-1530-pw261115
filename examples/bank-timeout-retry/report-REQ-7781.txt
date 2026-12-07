@@ -1,0 +1,248 @@
+==============================================================================
+本地故障对账器 · 跨服务日志因果重建（不跨时钟域比较时间戳）
+==============================================================================
+输入日志:
+  - examples/bank-timeout-retry/logs/gw.log  (9 行)
+  - examples/bank-timeout-retry/logs/order.log  (15 行)
+  - examples/bank-timeout-retry/logs/pay.log  (7 行)
+（下文证据行使用相对公共日志目录的短定位，例如 gw.log:1；完整路径见上方输入清单与 JSON 输出）
+解析有效记录 31 条；跳过/缺 REQ 行 0 条；请求 1 个。
+
+##############################################################################
+请求 REQ-7781   观测记录 20 条 · 未知缺口 1 个 · 因果层 21 层
+##############################################################################
+
+一、因果重建时间线（编号即重建先后；❓=推不出来的未知位置）
+------------------------------------------------------------------------------
+  [01] 层01  gw → order             attempt=1 MSG=M-7781-11
+        本机时间戳: 2026-12-08T10:00:01.000
+        支持行定位: gw.log:1
+        原始日志行: 2026-12-08T10:00:01.000 gw REQ=REQ-7781 ATTEMPT=1 EVENT=SEND TO=order MSG=M-7781-11
+
+  [02] 层02  order ← gw             attempt=1 MSG=M-7781-11
+        本机时间戳: 2026-12-08T10:00:05.080
+        支持行定位: order.log:1
+        原始日志行: 2026-12-08T10:00:05.080 order REQ=REQ-7781 ATTEMPT=1 EVENT=RECV FROM=gw MSG=M-7781-11
+
+  [03] 层03  order → pay            attempt=1 MSG=M-7781-12
+        本机时间戳: 2026-12-08T10:00:05.120
+        支持行定位: order.log:2
+        原始日志行: 2026-12-08T10:00:05.120 order REQ=REQ-7781 ATTEMPT=1 EVENT=SEND TO=pay MSG=M-7781-12
+
+  [04] 层04  pay ← order            attempt=1 MSG=M-7781-12
+        本机时间戳: 2026-12-08T09:59:55.200
+        支持行定位: pay.log:1
+        原始日志行: 2026-12-08T09:59:55.200 pay REQ=REQ-7781 ATTEMPT=1 EVENT=RECV FROM=order MSG=M-7781-12
+
+
+  ❓ 层05  UNKNOWN 缺口：pay 侧缺失 SEND 记录（MSG=R-7781-12）
+        接收行 order.log:3 声明消息 R-7781-12 来自 pay，但全部已采集日志中不存在该消息的发送行——发送所在日志段可能整段缺失。缺口内部的事件与先后无法从现有日志推出，保留为未知。
+        缺口消息: R-7781-12；推断所在服务: pay
+
+  [05] 层06  order ← pay            attempt=1 MSG=R-7781-12 STATUS=error ERR=BANK_TIMEOUT
+        本机时间戳: 2026-12-08T10:00:07.520
+        支持行定位: order.log:3
+        原始日志行: 2026-12-08T10:00:07.520 order REQ=REQ-7781 ATTEMPT=1 EVENT=RECV FROM=pay MSG=R-7781-12 STATUS=error ERR=BANK_TIMEOUT
+
+  [06] 层07  order OUTCOME          attempt=1 STATUS=error ERR=BANK_TIMEOUT
+        本机时间戳: 2026-12-08T10:00:07.560
+        支持行定位: order.log:4
+        原始日志行: 2026-12-08T10:00:07.560 order REQ=REQ-7781 ATTEMPT=1 EVENT=OUTCOME STATUS=error ERR=BANK_TIMEOUT NOTE=upstream-pay-returned-error
+
+  [07] 层08  order → gw             attempt=1 MSG=R-7781-11 STATUS=error ERR=BANK_TIMEOUT
+        本机时间戳: 2026-12-08T10:00:07.600
+        支持行定位: order.log:5
+        原始日志行: 2026-12-08T10:00:07.600 order REQ=REQ-7781 ATTEMPT=1 EVENT=SEND TO=gw MSG=R-7781-11 STATUS=error ERR=BANK_TIMEOUT
+
+  [08] 层09  gw ← order             attempt=1 MSG=R-7781-11 STATUS=error ERR=BANK_TIMEOUT
+        本机时间戳: 2026-12-08T10:00:03.680
+        支持行定位: gw.log:2
+        原始日志行: 2026-12-08T10:00:03.680 gw REQ=REQ-7781 ATTEMPT=1 EVENT=RECV FROM=order MSG=R-7781-11 STATUS=error ERR=BANK_TIMEOUT
+
+  [09] 层10  gw OUTCOME             attempt=1 STATUS=error ERR=BANK_TIMEOUT
+        本机时间戳: 2026-12-08T10:00:03.700
+        支持行定位: gw.log:3
+        原始日志行: 2026-12-08T10:00:03.700 gw REQ=REQ-7781 ATTEMPT=1 EVENT=OUTCOME STATUS=error ERR=BANK_TIMEOUT NOTE=attempt1-failed-retry-scheduled
+
+  [10] 层11  gw → order             attempt=2 MSG=M-7781-21
+        本机时间戳: 2026-12-08T10:00:06.000
+        支持行定位: gw.log:4
+        原始日志行: 2026-12-08T10:00:06.000 gw REQ=REQ-7781 ATTEMPT=2 EVENT=SEND TO=order MSG=M-7781-21
+
+  [11] 层12  order ← gw             attempt=2 MSG=M-7781-21
+        本机时间戳: 2026-12-08T10:00:10.080
+        支持行定位: order.log:6
+        原始日志行: 2026-12-08T10:00:10.080 order REQ=REQ-7781 ATTEMPT=2 EVENT=RECV FROM=gw MSG=M-7781-21
+
+  [12] 层13  order → pay            attempt=2 MSG=M-7781-22
+        本机时间戳: 2026-12-08T10:00:10.120
+        支持行定位: order.log:7
+        原始日志行: 2026-12-08T10:00:10.120 order REQ=REQ-7781 ATTEMPT=2 EVENT=SEND TO=pay MSG=M-7781-22
+
+  [13] 层14  pay ← order            attempt=2 MSG=M-7781-22
+        本机时间戳: 2026-12-08T10:00:00.200
+        支持行定位: pay.log:2
+        原始日志行: 2026-12-08T10:00:00.200 pay REQ=REQ-7781 ATTEMPT=2 EVENT=RECV FROM=order MSG=M-7781-22
+
+  [14] 层15  pay OUTCOME            attempt=2 STATUS=ok
+        本机时间戳: 2026-12-08T10:00:00.500
+        支持行定位: pay.log:3
+        原始日志行: 2026-12-08T10:00:00.500 pay REQ=REQ-7781 ATTEMPT=2 EVENT=OUTCOME STATUS=ok NOTE=bank-gateway-recovered
+
+  [15] 层16  pay → order            attempt=2 MSG=R-7781-22 STATUS=ok
+        本机时间戳: 2026-12-08T10:00:00.550
+        支持行定位: pay.log:4
+        原始日志行: 2026-12-08T10:00:00.550 pay REQ=REQ-7781 ATTEMPT=2 EVENT=SEND TO=order MSG=R-7781-22 STATUS=ok
+
+  [16] 层17  order ← pay            attempt=2 MSG=R-7781-22 STATUS=ok
+        本机时间戳: 2026-12-08T10:00:10.620
+        支持行定位: order.log:8
+        原始日志行: 2026-12-08T10:00:10.620 order REQ=REQ-7781 ATTEMPT=2 EVENT=RECV FROM=pay MSG=R-7781-22 STATUS=ok
+
+  [17] 层18  order OUTCOME          attempt=2 STATUS=ok
+        本机时间戳: 2026-12-08T10:00:10.660
+        支持行定位: order.log:9
+        原始日志行: 2026-12-08T10:00:10.660 order REQ=REQ-7781 ATTEMPT=2 EVENT=OUTCOME STATUS=ok
+
+  [18] 层19  order → gw             attempt=2 MSG=R-7781-21 STATUS=ok
+        本机时间戳: 2026-12-08T10:00:10.700
+        支持行定位: order.log:10
+        原始日志行: 2026-12-08T10:00:10.700 order REQ=REQ-7781 ATTEMPT=2 EVENT=SEND TO=gw MSG=R-7781-21 STATUS=ok
+
+  [19] 层20  gw ← order             attempt=2 MSG=R-7781-21 STATUS=ok
+        本机时间戳: 2026-12-08T10:00:06.780
+        支持行定位: gw.log:5
+        原始日志行: 2026-12-08T10:00:06.780 gw REQ=REQ-7781 ATTEMPT=2 EVENT=RECV FROM=order MSG=R-7781-21 STATUS=ok
+
+  [20] 层21  gw OUTCOME             attempt=2 STATUS=ok
+        本机时间戳: 2026-12-08T10:00:06.800
+        支持行定位: gw.log:6
+        原始日志行: 2026-12-08T10:00:06.800 gw REQ=REQ-7781 ATTEMPT=2 EVENT=OUTCOME STATUS=ok
+
+二、支撑重建结果的因果约束（每条边都可回到原始日志行）
+------------------------------------------------------------------------------
+  [同机顺序] 同一服务 gw 的本机时钟顺序（同一时钟域内可信）
+        证据行: gw.log:1  ⇄  gw.log:2
+  [同机顺序] 同一服务 gw 的本机时钟顺序（同一时钟域内可信）
+        证据行: gw.log:2  ⇄  gw.log:3
+  [同机顺序] 同一服务 gw 的本机时钟顺序（同一时钟域内可信）
+        证据行: gw.log:3  ⇄  gw.log:4
+  [同机顺序] 同一服务 gw 的本机时钟顺序（同一时钟域内可信）
+        证据行: gw.log:4  ⇄  gw.log:5
+  [同机顺序] 同一服务 gw 的本机时钟顺序（同一时钟域内可信）
+        证据行: gw.log:5  ⇄  gw.log:6
+  [同机顺序] 同一服务 order 的本机时钟顺序（同一时钟域内可信）
+        证据行: order.log:1  ⇄  order.log:2
+  [同机顺序] 同一服务 order 的本机时钟顺序（同一时钟域内可信）
+        证据行: order.log:2  ⇄  order.log:3
+  [同机顺序] 同一服务 order 的本机时钟顺序（同一时钟域内可信）
+        证据行: order.log:3  ⇄  order.log:4
+  [同机顺序] 同一服务 order 的本机时钟顺序（同一时钟域内可信）
+        证据行: order.log:4  ⇄  order.log:5
+  [同机顺序] 同一服务 order 的本机时钟顺序（同一时钟域内可信）
+        证据行: order.log:5  ⇄  order.log:6
+  [同机顺序] 同一服务 order 的本机时钟顺序（同一时钟域内可信）
+        证据行: order.log:6  ⇄  order.log:7
+  [同机顺序] 同一服务 order 的本机时钟顺序（同一时钟域内可信）
+        证据行: order.log:7  ⇄  order.log:8
+  [同机顺序] 同一服务 order 的本机时钟顺序（同一时钟域内可信）
+        证据行: order.log:8  ⇄  order.log:9
+  [同机顺序] 同一服务 order 的本机时钟顺序（同一时钟域内可信）
+        证据行: order.log:9  ⇄  order.log:10
+  [同机顺序] 同一服务 pay 的本机时钟顺序（同一时钟域内可信）
+        证据行: pay.log:1  ⇄  pay.log:2
+  [同机顺序] 同一服务 pay 的本机时钟顺序（同一时钟域内可信）
+        证据行: pay.log:2  ⇄  pay.log:3
+  [同机顺序] 同一服务 pay 的本机时钟顺序（同一时钟域内可信）
+        证据行: pay.log:3  ⇄  pay.log:4
+  [发送/接收配对] 消息 M-7781-11 的真实发送/接收配对（发送先于接收，不受时钟偏移影响）
+        证据行: gw.log:1  ⇄  order.log:1
+  [发送/接收配对] 消息 M-7781-12 的真实发送/接收配对（发送先于接收，不受时钟偏移影响）
+        证据行: order.log:2  ⇄  pay.log:1
+  [发送/接收配对] 消息 M-7781-21 的真实发送/接收配对（发送先于接收，不受时钟偏移影响）
+        证据行: gw.log:4  ⇄  order.log:6
+  [发送/接收配对] 消息 M-7781-22 的真实发送/接收配对（发送先于接收，不受时钟偏移影响）
+        证据行: order.log:7  ⇄  pay.log:2
+  [发送/接收配对] 消息 R-7781-11 的真实发送/接收配对（发送先于接收，不受时钟偏移影响）
+        证据行: order.log:5  ⇄  gw.log:2
+  [缺口边界] 缺失的发送事件 → 已观测接收 order.log:3（消息因果下界）
+        证据行: order.log:3
+  [语义推断边界] 推断边界：pay 在 attempt=1 中先接收请求，其后才发送响应 R-7781-12（语义约束，非直接日志行）
+        证据行: pay.log:1  ⇄  order.log:3
+  [发送/接收配对] 消息 R-7781-21 的真实发送/接收配对（发送先于接收，不受时钟偏移影响）
+        证据行: order.log:10  ⇄  gw.log:5
+  [发送/接收配对] 消息 R-7781-22 的真实发送/接收配对（发送先于接收，不受时钟偏移影响）
+        证据行: pay.log:4  ⇄  order.log:8
+  [尝试编号顺序] 重试同一 REQ 但 ATTEMPT 1 → 2：尝试编号单调，发送方 gw→order 的两次发送构成先后约束
+        证据行: gw.log:1  ⇄  gw.log:4
+  [尝试编号顺序] 重试同一 REQ 但 ATTEMPT 1 → 2：尝试编号单调，发送方 order→pay 的两次发送构成先后约束
+        证据行: order.log:2  ⇄  order.log:7
+  [尝试编号顺序] 重试同一 REQ 但 ATTEMPT 1 → 2：尝试编号单调，发送方 order→gw 的两次发送构成先后约束
+        证据行: order.log:5  ⇄  order.log:10
+
+三、故障对账结论
+------------------------------------------------------------------------------
+  ℹ️ [事实] 请求标识不变，观察到 2 个尝试编号：[1, 2]
+      重试沿用同一个 REQ，ATTEMPT 递增
+      对账器按 (REQ, ATTEMPT) 区分各次尝试，没有把重试误并为新请求，也没有把不同尝试的记录混排。
+      支撑原始行: gw.log:1, gw.log:4
+
+  ⚠️ [警告] 按本机时间排序出现 4 处发送/接收因果倒置
+      三台服务时钟存在偏移，跨服务直接比较时间戳会把真实的“先发送后接收”排反。倒置明细：M-7781-12：接收 pay.log:1 朴素排名 1 早于发送 order.log:2 排名 9
+      M-7781-22：接收 pay.log:2 朴素排名 2 早于发送 order.log:7 排名 17
+      R-7781-11：接收 gw.log:2 朴素排名 6 早于发送 order.log:5 排名 15
+      R-7781-21：接收 gw.log:5 朴素排名 11 早于发送 order.log:10 排名 20。因此本机时间排序不能作为先后依据。
+      支撑原始行: gw.log:2, gw.log:5, order.log:10, order.log:2, order.log:5, order.log:7, pay.log:1, pay.log:2
+
+  ❓ [未知] UNKNOWN 缺口：pay 侧缺失 SEND 记录（MSG=R-7781-12）
+      接收行 order.log:3 声明消息 R-7781-12 来自 pay，但全部已采集日志中不存在该消息的发送行——发送所在日志段可能整段缺失。缺口内部的事件与先后无法从现有日志推出，保留为未知。
+      支撑原始行: order.log:3, pay.log:1
+
+  🔎 [故障定位] 故障方向定位到 pay 的下游段（错误码 BANK_TIMEOUT）
+      order 侧接收行 order.log:3 记录了来自 pay 的错误响应（STATUS=error，ERR=BANK_TIMEOUT）
+      该响应的发送行位于缺失日志段中。沿完整回传链（order.log:3 → order.log:4 → order.log:5 → gw.log:2 → gw.log:3）可确定错误逐跳回传到网关并触发重试，故障方向在 pay → 其下游，而不是网关本地。但 pay 内部的失败点（如下游超时）缺少原始日志，只能保留为未知，不能把生成器/推测中的超时行当作证据。
+      支撑原始行: order.log:3, order.log:4, order.log:5, gw.log:2, gw.log:3, pay.log:1
+
+  ✅ [恢复] attempt=2 最终成功（gw.log:6）
+      重建时间线末端为成功 OUTCOME，且成功响应沿反向配对逐跳回到网关
+      结合前一次尝试的错误链，现象与“下游瞬时故障、重试后恢复”一致。
+      支撑原始行: gw.log:6, pay.log:4, order.log:8, order.log:10, gw.log:5
+
+四、错误基线对照：把所有记录直接按各自本机时间戳排序
+------------------------------------------------------------------------------
+  排名 | 定位                 | 本机时间戳              | 服务   | 事件     | 尝试 | 消息/状态
+    1 | pay.log:1            | 2026-12-08T09:59:55.200 | pay    | RECV     | 1    | M-7781-12
+    2 | pay.log:2            | 2026-12-08T10:00:00.200 | pay    | RECV     | 2    | M-7781-22
+    3 | pay.log:3            | 2026-12-08T10:00:00.500 | pay    | OUTCOME  | 2    | ok
+    4 | pay.log:4            | 2026-12-08T10:00:00.550 | pay    | SEND     | 2    | R-7781-22 ok
+    5 | gw.log:1             | 2026-12-08T10:00:01.000 | gw     | SEND     | 1    | M-7781-11
+    6 | gw.log:2             | 2026-12-08T10:00:03.680 | gw     | RECV     | 1    | R-7781-11 error
+    7 | gw.log:3             | 2026-12-08T10:00:03.700 | gw     | OUTCOME  | 1    | error
+    8 | order.log:1          | 2026-12-08T10:00:05.080 | order  | RECV     | 1    | M-7781-11
+    9 | order.log:2          | 2026-12-08T10:00:05.120 | order  | SEND     | 1    | M-7781-12
+   10 | gw.log:4             | 2026-12-08T10:00:06.000 | gw     | SEND     | 2    | M-7781-21
+   11 | gw.log:5             | 2026-12-08T10:00:06.780 | gw     | RECV     | 2    | R-7781-21 ok
+   12 | gw.log:6             | 2026-12-08T10:00:06.800 | gw     | OUTCOME  | 2    | ok
+   13 | order.log:3          | 2026-12-08T10:00:07.520 | order  | RECV     | 1    | R-7781-12 error
+   14 | order.log:4          | 2026-12-08T10:00:07.560 | order  | OUTCOME  | 1    | error
+   15 | order.log:5          | 2026-12-08T10:00:07.600 | order  | SEND     | 1    | R-7781-11 error
+   16 | order.log:6          | 2026-12-08T10:00:10.080 | order  | RECV     | 2    | M-7781-21
+   17 | order.log:7          | 2026-12-08T10:00:10.120 | order  | SEND     | 2    | M-7781-22
+   18 | order.log:8          | 2026-12-08T10:00:10.620 | order  | RECV     | 2    | R-7781-22 ok
+   19 | order.log:9          | 2026-12-08T10:00:10.660 | order  | OUTCOME  | 2    | ok
+   20 | order.log:10         | 2026-12-08T10:00:10.700 | order  | SEND     | 2    | R-7781-21 ok
+
+  ✗ 该排序检测到 4 处“接收排在发送之前”的因果倒置:
+    - MSG=M-7781-12  接收 pay.log:1 (ts=2026-12-08T09:59:55.200, 排名 1) 排在 发送 order.log:2 (ts=2026-12-08T10:00:05.120, 排名 9) 之前
+    - MSG=M-7781-22  接收 pay.log:2 (ts=2026-12-08T10:00:00.200, 排名 2) 排在 发送 order.log:7 (ts=2026-12-08T10:00:10.120, 排名 17) 之前
+    - MSG=R-7781-11  接收 gw.log:2 (ts=2026-12-08T10:00:03.680, 排名 6) 排在 发送 order.log:5 (ts=2026-12-08T10:00:07.600, 排名 15) 之前
+    - MSG=R-7781-21  接收 gw.log:5 (ts=2026-12-08T10:00:06.780, 排名 11) 排在 发送 order.log:10 (ts=2026-12-08T10:00:10.700, 排名 20) 之前
+
+  按本机时间排序会得出的错误叙述:
+    朴素时间排序中，最早的错误记录是 gw 服务在 gw.log:2 记下的 RECV（本机时间 2026-12-08T10:00:03.680，总排名 6）；但它的真实因果上游有 5 条记录在同一排序里反而更晚，例如 order.log:1。若仅凭时间线叙述，会把故障错判在最早出现错误时间戳的 gw 本地；这是时钟偏移制造的假象。
+    被排到错误位置的真实上游包括: order.log:1(8), order.log:2(9), order.log:3(13), order.log:4(14), order.log:5(15)
+
+==============================================================================
+方法说明: 跨服务先后只承认 MSG 发送/接收配对与尝试编号；
+          时间戳仅在同一服务时钟域内用于排序；缺失段一律标 UNKNOWN。
+==============================================================================
